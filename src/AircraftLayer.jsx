@@ -24,8 +24,10 @@ function altitudeColour(altFt, onGround) {
 function icon(colour, selected) {
   return L.divIcon({
     className: 'aircraft-icon',
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
+    // The visible plane is 22px, but the tappable box is 34px so it can be hit
+    // with a finger on a phone.
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
     html: `<span class="aircraft-glyph${selected ? ' is-selected' : ''}" style="--ac-colour:${colour}">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
           <path d="M12 2 L14 10 L22 13.5 L22 15.5 L14 14 L13.4 19.5 L16 21.2 L16 22.4 L12 21.4 L8 22.4 L8 21.2 L10.6 19.5 L10 14 L2 15.5 L2 13.5 L10 10 Z"/>

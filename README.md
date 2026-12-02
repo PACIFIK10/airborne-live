@@ -10,6 +10,10 @@ Aircraft are projected forward between 12-second data refreshes, so they move
 continuously rather than jumping. Marker colour encodes altitude band; the
 selected aircraft shows its recent track.
 
+On phones the map fills the screen and the flight list becomes a bottom sheet
+that swipes up and down; tapping an aircraft shows its altitude, speed,
+heading, vertical rate, registration and squawk.
+
 <img alt="Aircraft over the New York and Philadelphia corridor, coloured by altitude" src="https://github.com/user-attachments/assets/9ab1b881-febc-4375-a9e9-ff415cda49b6" />
 
 ## Running it locally
@@ -52,6 +56,10 @@ changed — nothing in `src/` knows or cares where positions come from.
   into place instead of jumping.
 - Only the selected aircraft's trail is drawn. Drawing every trail costs a
   great deal and communicates little.
+- Below 760px wide the side panel turns into a bottom sheet over a
+  full-screen map. Aircraft have a 34px tap area, the search box uses 16px text
+  so iOS doesn't zoom on focus, and heights use `dvh` so the layout follows the
+  mobile browser's toolbars.
 - If a request fails the map keeps the last positions and says what went wrong
   rather than silently emptying. Responses are cached for 8 seconds, and
   adsb.one is tried as a fallback when adsb.lol is unreachable.

@@ -13,6 +13,7 @@ export default function FlightMap({
   flights,
   selectedId,
   onSelect,
+  onBackgroundTap,
   onBoundsChange,
   getTrail,
   followId,
@@ -28,6 +29,7 @@ export default function FlightMap({
     >
       <TileLayer url={TILES} attribution={ATTRIBUTION} />
       <BoundsReporter onBoundsChange={onBoundsChange} />
+      <BackgroundTap onTap={onBackgroundTap} />
       <FollowAircraft flights={flights} followId={followId} />
       <AircraftLayer
         flights={flights}
@@ -63,6 +65,13 @@ function BoundsReporter({ onBoundsChange }) {
   useEffect(report, []);
   useMapEvents({ moveend: report, zoomend: report });
 
+  return null;
+}
+
+// A tap on empty map clears the selection. Marker clicks don't bubble to the
+// map, so selecting an aircraft never triggers this.
+function BackgroundTap({ onTap }) {
+  useMapEvents({ click: () => onTap && onTap() });
   return null;
 }
 
