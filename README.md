@@ -7,20 +7,20 @@ transponder-equipped flight inside the visible map area, moving continuously
 between data updates, colored by altitude, and searchable by callsign,
 registration or aircraft type. It works in desktop and mobile browsers.
 
-The frontend is React and Leaflet. A single serverless function on Vercel
-fetches positions from [adsb.lol](https://adsb.lol), a community network of
-ADS-B receivers, and the app needs no API keys or user accounts.
+The frontend is React and Leaflet. Two serverless functions on Vercel
+fetch positions from [adsb.fi](https://adsb.fi) and
+[adsb.lol](https://adsb.lol), community networks of ADS-B receivers.
 
 <img alt="Aircraft over the New York and Philadelphia corridor, coloured by altitude" src="https://github.com/user-attachments/assets/9ab1b881-febc-4375-a9e9-ff415cda49b6" />
 
 ## Features
 
 - **Live positions for the visible area.** Only aircraft inside the current
-  map view are requested, refreshed every 12 seconds. Panning or zooming
+  map view are requested, refreshed every 20 seconds. Panning or zooming
   fetches the new area.
 - **Continuous motion.** Between refreshes, each aircraft is moved forward
   along its heading at its ground speed, so planes glide across the map
-  instead of jumping every 12 seconds.
+  instead of jumping every 20 seconds.
 - **Altitude coloring.** Each marker is colored by altitude band and rotated
   to the aircraft's track.
 
@@ -36,8 +36,11 @@ ADS-B receivers, and the app needs no API keys or user accounts.
   first, styled after the paper flight progress strips used in air traffic
   control. Each strip shows callsign, aircraft type, altitude with a
   climb/descent indicator, and ground speed.
-- **Search.** Filters the list by callsign, registration, ICAO type code or
-  transponder hex code.
+- **Search.** Filters the list by flight number, callsign, registration, ICAO
+  type code or transponder hex code.
+- **Find a flight anywhere.** A flight number as printed on a ticket (`EY 206`)
+  or a radio callsign (`ETD206`) can be looked up worldwide. If a receiver is
+  picking the aircraft up, the map jumps to it.
 - **Selected-aircraft detail.** Selecting an aircraft, on the map or in the
   list, highlights it, pans the map to it, draws its recent track, and shows
   its altitude, speed, heading, vertical rate, registration and squawk code.
@@ -50,8 +53,11 @@ ADS-B receivers, and the app needs no API keys or user accounts.
 
 ```mermaid
 flowchart LR
-    A[adsb.lol<br/>ADS-B network] -->|JSON, centre + radius| B[api/flights.js<br/>Vercel serverless]
-    A2[adsb.one<br/>fallback] -.-> B
+    A[adsb.fi<br/>ADS-B network] --> S[api/_sources.js<br/>source order, limits, back-off]
+    A2[adsb.lol<br/>fallback] -.-> S
+    S -->|centre + radius| B[api/flights.js<br/>Vercel serverless]
+    S -->|callsign| Q[api/search.js<br/>Vercel serverless]
+    Q -->|one flight| D
     B -->|normalised flights<br/>for the bounding box| C[useFlights<br/>polling hook]
     C --> D[App<br/>panel, search, selection]
     C --> E[AircraftLayer<br/>Leaflet markers + animation loop]
@@ -59,38 +65,41 @@ flowchart LR
 ```
 
 The project has two halves that share only one contract: the shape of a flight
-object. The serverless function is the only code that knows where data comes
-from, and nothing in the frontend depends on the upstream provider.
+object. `api/_sources.js` is the only code that knows where data comes from, and nothing in the frontend depends on the upstream provider.
 
-### Backend: `api/flights.js`
+### Backend: `api/`
 
-A single Vercel serverless function sits between the browser and the data
-source.
+`flights.js` returns the aircraft in a map area, and `search.js` finds one flight
+anywhere. Both go through `_sources.js`.
 
 1. **Bounding box to radius.** The browser sends the map's south, west, north
-   and east edges. adsb.lol answers by centre point and radius, so the function
+   and east edges. The networks answer by centre point and radius, so the function
    computes the box's centre and half its diagonal in nautical miles (one
    degree of latitude is 60 NM; a degree of longitude is scaled by the cosine
    of the latitude). The radius is kept between 5 and 250 NM.
 2. **Fetch with timeout and fallback.** Each upstream request is cut off after
-   8 seconds. If adsb.lol fails, adsb.one is tried with the same query. If
-   both fail, the response is an error that names each failure.
+   6 seconds. If adsb.fi fails, adsb.lol is tried with the same query. A source
+   that answers "too many requests" is left alone for as long as it asks. If
+   both fail, positions up to a minute old are served, and after that an error
+   that says when to try again.
 3. **Normalisation.** Upstream records use short field names and mixed types
    (altitude can be a number or the string `"ground"`). Each record becomes a
    consistent object: `id`, `callsign`, `registration`, `type`, `squawk`,
    `lat`, `lon`, `altFt`, `speedKt`, `headingDeg`, `verticalRateFpm`,
    `onGround`. Records without a position or outside the requested box are
    dropped, and the response is capped at 1,500 aircraft.
-4. **Caching.** Responses are cached in the function's memory for 8 seconds,
+4. **Caching.** Responses are cached in the function's memory for 10 seconds,
    keyed on a rounded centre and radius, so small map movements and
    simultaneous visitors reuse one upstream call. A matching `s-maxage` header
    lets Vercel's edge cache do the same.
 
 ### Data hook: `src/useFlights.js`
 
-`useFlights` polls the function every 12 seconds with the current map bounds.
+`useFlights` polls the function every 20 seconds with the current map bounds.
 Polling restarts only when the view changes meaningfully (bounds rounded to
-0.1°), not on every pixel of a drag. When a new request starts, any request
+0.1°) and only once the map has settled, so a drag across the world costs one
+request. It pauses while the tab is hidden and slows down when the server reports
+that the feeds are busy. When a new request starts, any request
 still in flight is cancelled with an `AbortController`, because its bounds are
 already out of date.
 
@@ -126,7 +135,7 @@ not projected.
 
 **Error easing.** When a new report arrives it rarely matches the prediction
 exactly. Snapping to the new position would make every aircraft twitch every
-12 seconds. Instead, the gap between the predicted and reported positions is
+20 seconds. Instead, the gap between the predicted and reported positions is
 kept as an offset and faded to zero over 1.5 seconds with an ease-out curve, so
 each aircraft slides into its true position.
 
@@ -162,21 +171,24 @@ with a bottom sheet.
 
 ## Design decisions
 
-**Why adsb.lol instead of OpenSky.** The first version used the OpenSky
-Network with OAuth credentials. It worked from a laptop but failed in
-production: requests from Vercel's servers timed out before OpenSky answered,
-producing a `ConnectTimeoutError` on every call even with valid credentials.
-Many public APIs treat traffic from cloud providers differently from home
-connections. adsb.lol accepts cloud traffic and needs no credentials, which
-also removed secret handling from the project. Because all source-specific code
-lives in one function, the switch did not touch the frontend.
+**Why community ADS-B networks instead of OpenSky.** The first version used the
+OpenSky Network with OAuth credentials. It worked from a laptop but failed in
+production: requests from Vercel's servers timed out before OpenSky answered.
+adsb.fi and adsb.lol share one record format, so either can stand in for the
+other, and because all source-specific code lives in one file, changing
+providers does not touch the frontend.
+
+**Why limits shape the design.** The networks are free and run by volunteers, and
+they cap requests per address. The app therefore asks for little: one request
+per settled map view, a 20-second refresh hidden by motion smoothing, shared
+caching, and a full stop when a source says it has had enough.
 
 **Why request only the visible area.** Asking for every aircraft worldwide
 and discarding most of them would be slower for the user and heavier on a free
 community service. The bounding-box request keeps each response small and
 relevant to what is on screen.
 
-**Why a serverless function at all.** Calling adsb.lol directly from the
+**Why a serverless function at all.** Calling the networks directly from the
 browser would expose the frontend to upstream changes, CORS rules and outages.
 The function gives the frontend one stable shape, a fallback source, a timeout
 and a shared cache.
@@ -187,17 +199,20 @@ and a shared cache.
 |---|---|
 | Frontend | React 18, Vite |
 | Map | Leaflet, react-leaflet, OpenStreetMap tiles |
-| Backend | Vercel serverless function (Node.js) |
-| Data | adsb.lol ADS-B network, adsb.one fallback |
+| Backend | Vercel serverless functions (Node.js) |
+| Data | adsb.fi ADS-B network, adsb.lol fallback |
 | Hosting | Vercel, with automatic deploys from `main` |
 
 ## Project structure
 
 ```
 api/
-  flights.js         Serverless function: fetch, normalise, cache
+  _sources.js        Data providers: order, limits, back-off, normalising
+  flights.js         Serverless function: aircraft in a map area
+  search.js          Serverless function: find one flight worldwide
 src/
   main.jsx           Entry point
+  flightNumber.js    Ticket flight number to radio callsign
   App.jsx            Layout, flight strips, search, selection, mobile sheet
   FlightMap.jsx      Leaflet map, bounds reporting, follow and deselect
   AircraftLayer.jsx  Markers, animation loop, selected trail

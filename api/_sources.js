@@ -10,9 +10,10 @@ const FIRST_REST_MS = 4000;
 const MAX_REST_MS = 2 * 60000;
 const REFUSED_REST_MS = 10 * 60000;
 
-// adsb.fi limits requests per second but not per day, so it carries the
-// polling. adsb.lol has a daily quota (500 without a key), so it is kept for
-// the moments adsb.fi does not answer.
+// adsb.fi publishes a per-second limit and no daily one, so it is asked first.
+// adsb.lol has a daily quota (500 per address without a key), so it is kept for
+// the moments adsb.fi does not answer. Without a key both limits count by IP
+// address, and Vercel's addresses are shared with other projects.
 const SOURCES = [
   {
     name: 'adsb.fi',
@@ -103,10 +104,14 @@ async function fetchJson(url, headers = {}) {
     if (!response.ok) {
       const err = new Error(`HTTP ${response.status}`);
       const limits = [...response.headers].filter(([k]) => /ratelimit|retry-after/i.test(k));
-      const body = (await response.text().catch(() => '')).slice(0, 200);
-      console.warn(new URL(url).host, response.status, JSON.stringify(limits), body);
+      console.warn(new URL(url).host, response.status, JSON.stringify(limits));
       if (response.status === 429) {
-        err.restMs = Number(response.headers.get('retry-after')) * 1000 || 0;
+        // adsb.lol reports a spent daily quota through x-ratelimit-reset.
+        const seconds =
+          Number(response.headers.get('retry-after')) ||
+          (response.headers.get('x-ratelimit-remaining') === '0' &&
+            Number(response.headers.get('x-ratelimit-reset')));
+        err.restMs = seconds * 1000 || 0;
       } else if (response.status === 401 || response.status === 403) {
         err.restMs = REFUSED_REST_MS;
       }

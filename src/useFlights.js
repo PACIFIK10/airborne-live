@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const POLL_INTERVAL_MS = 12000;
+const POLL_INTERVAL_MS = 20000;
 const TRAIL_LENGTH = 30;
 // Wait for the map to settle before fetching, so a long drag across the world
 // costs one request instead of dozens.
@@ -84,7 +84,7 @@ export function useFlights(bounds) {
       const report = failuresRef.current >= FAILURES_BEFORE_NOTICE;
       setStatus((s) => ({ ...s, loading: false, error: report ? err.message : null }));
       // The server knows when a source is free again. Without that hint, back
-      // off: 12 s, 24 s, 48 s, then 60 s.
+      // off: 20 s, 40 s, then 60 s.
       const backoff = POLL_INTERVAL_MS * 2 ** (failuresRef.current - 1);
       return Math.min(MAX_BACKOFF_MS, err.retryMs || backoff);
     }

@@ -14,6 +14,24 @@ const SWIPE_PX = 30;
 // may come from a different network, does not include it.
 const FOUND_TTL_MS = 60000;
 
+const SEARCH_ATTEMPTS = 4;
+const MAX_SEARCH_WAIT_SEC = 15;
+
+// The free feeds turn away the odd request when busy, so wait as long as the
+// server suggests and try again before giving up.
+async function searchWorldwide(callsign) {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(`/api/search?q=${encodeURIComponent(callsign)}`);
+    const data = await response.json();
+    if (response.ok) return data;
+    const waitSec = data?.retryAfterSec || 4;
+    if (response.status !== 503 || attempt === SEARCH_ATTEMPTS || waitSec > MAX_SEARCH_WAIT_SEC) {
+      throw new Error(data?.detail || data?.error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+  }
+}
+
 export default function App() {
   const [bounds, setBounds] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -81,9 +99,7 @@ export default function App() {
 
     setLookup({ busy: true, message: `Looking for ${callsign}…` });
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(callsign)}`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.detail || data?.error);
+      const data = await searchWorldwide(callsign);
 
       if (!data.flight) {
         setLookup({
@@ -94,7 +110,7 @@ export default function App() {
       setLookup({ flight: data.flight, at: Date.now() });
       selectStrip(data.flight.id);
     } catch (err) {
-      setLookup({ message: `The search didn't go through. Try again in a minute. (${err.message})` });
+      setLookup({ message: `The free flight data feeds are over their limit, so the search couldn't run. Try again later. (${err.message})` });
     }
   };
 
@@ -225,7 +241,7 @@ export default function App() {
         </div>
 
         <footer className="panel-foot">
-          Positions from {status.source || 'adsb.fi'}, refreshed every 12 seconds.
+          Positions from {status.source || 'adsb.fi'}, refreshed every 20 seconds.
           Movement between refreshes is estimated from heading and speed.
         </footer>
       </aside>
