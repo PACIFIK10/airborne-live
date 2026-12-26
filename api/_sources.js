@@ -102,6 +102,9 @@ async function fetchJson(url, headers = {}) {
 
     if (!response.ok) {
       const err = new Error(`HTTP ${response.status}`);
+      const limits = [...response.headers].filter(([k]) => /ratelimit|retry-after/i.test(k));
+      const body = (await response.text().catch(() => '')).slice(0, 200);
+      console.warn(new URL(url).host, response.status, JSON.stringify(limits), body);
       if (response.status === 429) {
         err.restMs = Number(response.headers.get('retry-after')) * 1000 || 0;
       } else if (response.status === 401 || response.status === 403) {
