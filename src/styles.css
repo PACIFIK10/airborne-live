@@ -104,6 +104,47 @@ body {
   border-radius: 2px;
 }
 
+.search {
+  display: flex;
+  gap: 8px;
+}
+
+.search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-go {
+  padding: 0 14px;
+  font-family: var(--font-data);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #a84c20;
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.search-go:disabled {
+  color: var(--ink-soft);
+  background: var(--strip);
+  cursor: default;
+}
+
+.search-go:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lookup {
+  margin: 0;
+  padding: 0 16px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
 .search input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

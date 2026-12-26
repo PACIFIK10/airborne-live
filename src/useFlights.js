@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const POLL_INTERVAL_MS = 12000;
 const TRAIL_LENGTH = 30;
+// Wait for the map to settle before fetching, so a long drag across the world
+// costs one request instead of dozens.
+const SETTLE_MS = 600;
+const MAX_BACKOFF_MS = 60000;
 
 /**
  * Polls /api/flights for the visible map area and keeps a short position
@@ -22,12 +26,16 @@ export function useFlights(bounds) {
   const trailsRef = useRef(new Map());
   const boundsRef = useRef(bounds);
   const inFlightRef = useRef(null);
+  const failuresRef = useRef(0);
+  const nextAllowedRef = useRef(0);
 
   boundsRef.current = bounds;
 
+  // Resolves to the number of milliseconds to wait before the next request, or
+  // null when a newer request has replaced this one.
   const load = useCallback(async () => {
     const box = boundsRef.current;
-    if (!box) return;
+    if (!box) return POLL_INTERVAL_MS;
 
     // Drop any request still running: its bounds are already stale.
     if (inFlightRef.current) inFlightRef.current.abort();
@@ -50,7 +58,9 @@ export function useFlights(bounds) {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data?.detail || data?.error || `HTTP ${response.status}`);
+        const failure = new Error(data?.detail || data?.error || `HTTP ${response.status}`);
+        failure.retryMs = Number(data?.retryAfterSec) * 1000 || 0;
+        throw failure;
       }
 
       const next = Array.isArray(data.flights) ? data.flights : [];
@@ -63,19 +73,53 @@ export function useFlights(bounds) {
         updatedAt: Date.now(),
         source: data.source || null,
       });
+      failuresRef.current = 0;
+      return POLL_INTERVAL_MS;
     } catch (err) {
-      if (err.name === 'AbortError') return;
+      if (err.name === 'AbortError') return null;
       setStatus((s) => ({ ...s, loading: false, error: err.message }));
+      // Back off while the source is struggling: 12 s, 24 s, 48 s, then 60 s,
+      // or longer if the server named a time.
+      const backoff = POLL_INTERVAL_MS * 2 ** failuresRef.current;
+      failuresRef.current += 1;
+      return Math.min(MAX_BACKOFF_MS, Math.max(backoff, err.retryMs || 0));
     }
   }, []);
 
   useEffect(() => {
     if (!bounds) return undefined;
-    load();
-    const timer = setInterval(load, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
-    // Re-polling on every pixel of map movement would hammer the API, so the
-    // effect keys on rounded bounds supplied by the caller.
+    let timer = null;
+    let stopped = false;
+
+    const schedule = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(tick, ms);
+    };
+
+    const tick = async () => {
+      // A hidden tab has nobody looking at it, so it asks for nothing.
+      if (document.hidden) return;
+      const wait = await load();
+      if (wait == null) return;
+      // Moving the map must not cut a back-off short.
+      nextAllowedRef.current = failuresRef.current ? Date.now() + wait : 0;
+      if (!stopped) schedule(wait);
+    };
+
+    const start = () => schedule(Math.max(SETTLE_MS, nextAllowedRef.current - Date.now()));
+    const onVisibility = () => {
+      if (!document.hidden) start();
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // Keyed on rounded bounds supplied by the caller, so tiny map movements do
+    // not restart polling.
   }, [bounds?.key, load]);
 
   const getTrail = useCallback((id) => trailsRef.current.get(id) || [], []);

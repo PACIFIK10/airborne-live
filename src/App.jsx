@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import FlightMap from './FlightMap';
 import { useFlights } from './useFlights';
+import { isLookupable, toCallsign } from './flightNumber';
 
 const START_CENTRE = [39.95, -74.9]; // Philadelphia / South Jersey
 const START_ZOOM = 8;
@@ -8,6 +9,10 @@ const START_ZOOM = 8;
 // How far a finger has to travel on the sheet header before it counts as a
 // swipe rather than a tap.
 const SWIPE_PX = 30;
+
+// How long a flight found by search stays on the map if the area feed, which
+// may come from a different network, does not include it.
+const FOUND_TTL_MS = 60000;
 
 export default function App() {
   const [bounds, setBounds] = useState(null);
@@ -20,15 +25,28 @@ export default function App() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const touchStartY = useRef(null);
 
-  const { flights, status, getTrail } = useFlights(bounds);
+  // Result of the last worldwide search: { busy, message, flight, at }.
+  const [lookup, setLookup] = useState(null);
+
+  const { flights: areaFlights, status, getTrail } = useFlights(bounds);
+
+  const flights = useMemo(() => {
+    const found = lookup?.flight;
+    if (!found || Date.now() - lookup.at > FOUND_TTL_MS) return areaFlights;
+    if (areaFlights.some((f) => f.id === found.id)) return areaFlights;
+    return [...areaFlights, found];
+  }, [areaFlights, lookup]);
 
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase();
+    // "EY 206" on a ticket is "ETD206" on the radio, so match either.
+    const callsign = toCallsign(query).toLowerCase();
     const matched = term
       ? flights.filter((f) =>
-          [f.callsign, f.registration, f.type, f.id].some(
-            (v) => v && v.toLowerCase().includes(term)
-          )
+          [f.callsign, f.registration, f.type, f.id].some((v) => {
+            const value = v && v.toLowerCase();
+            return value && (value.includes(term) || (callsign && value.includes(callsign)));
+          })
         )
       : flights;
 
@@ -45,6 +63,39 @@ export default function App() {
     setFollowId(id);
     // On a phone, picking from the list should reveal the aircraft on the map.
     setSheetOpen(false);
+  };
+
+  const canLookup = isLookupable(query);
+
+  const findAnywhere = async (event) => {
+    event.preventDefault();
+    if (!canLookup || lookup?.busy) return;
+    const callsign = toCallsign(query);
+
+    const onMap = flights.find((f) => f.callsign === callsign);
+    if (onMap) {
+      setLookup(null);
+      selectStrip(onMap.id);
+      return;
+    }
+
+    setLookup({ busy: true, message: `Looking for ${callsign}…` });
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(callsign)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.detail || data?.error);
+
+      if (!data.flight) {
+        setLookup({
+          message: `${callsign} isn't being picked up right now. It may not have departed, may have landed, or may be out of receiver range, which is common over oceans.`,
+        });
+        return;
+      }
+      setLookup({ flight: data.flight, at: Date.now() });
+      selectStrip(data.flight.id);
+    } catch (err) {
+      setLookup({ message: `The search didn't go through. Try again in a minute. (${err.message})` });
+    }
   };
 
   const clearSelection = () => {
@@ -109,19 +160,34 @@ export default function App() {
 
         {selected && <SelectedCard flight={selected} onClose={clearSelection} />}
 
-        <label className="search">
-          <span className="visually-hidden">Search aircraft</span>
-          <input
-            type="search"
-            value={query}
-            placeholder="Callsign, registration or type"
-            enterKeyHint="search"
-            autoCapitalize="characters"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        <form className="search" role="search" onSubmit={findAnywhere}>
+          <label className="search-field">
+            <span className="visually-hidden">Search aircraft</span>
+            <input
+              type="search"
+              value={query}
+              placeholder="Flight number, reg. or type"
+              enterKeyHint="search"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                // Drop an old message, but keep a found flight on the map.
+                setLookup((l) => (l?.flight ? l : null));
+              }}
+            />
+          </label>
+          <button type="submit" className="search-go" disabled={!canLookup || lookup?.busy}>
+            Find
+          </button>
+        </form>
+
+        {lookup?.message && (
+          <p className="lookup" role="status">
+            {lookup.message}
+          </p>
+        )}
 
         {status.error && (
           <div className="notice" role="alert">
@@ -136,7 +202,11 @@ export default function App() {
             <p className="empty">
               {status.loading
                 ? 'Waiting for the first positions.'
-                : 'Nothing matches here. Zoom out or clear the search.'}
+                : canLookup
+                  ? 'Not in this part of the map. Tap Find to look everywhere.'
+                  : query
+                    ? 'Nothing matches here. Try a full flight number, such as EY 206.'
+                    : 'No aircraft are being picked up here.'}
             </p>
           )}
 
@@ -163,6 +233,7 @@ export default function App() {
           flights={flights}
           selectedId={selectedId}
           followId={followId}
+          flyTo={lookup?.flight || null}
           onSelect={setSelectedId}
           onBackgroundTap={onMapBackgroundTap}
           onBoundsChange={setBounds}

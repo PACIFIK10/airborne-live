@@ -5,7 +5,7 @@ import AircraftLayer from './AircraftLayer';
 // A muted basemap keeps the aircraft as the only saturated thing on screen.
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION =
-  '&copy; OpenStreetMap contributors &middot; aircraft data adsb.lol';
+  '&copy; OpenStreetMap contributors &middot; aircraft data <a href="https://adsb.lol">adsb.lol</a>, <a href="https://airplanes.live">airplanes.live</a>, <a href="https://adsb.fi">adsb.fi</a>';
 
 export default function FlightMap({
   centre,
@@ -17,6 +17,7 @@ export default function FlightMap({
   onBoundsChange,
   getTrail,
   followId,
+  flyTo,
 }) {
   return (
     <MapContainer
@@ -30,6 +31,7 @@ export default function FlightMap({
       <TileLayer url={TILES} attribution={ATTRIBUTION} />
       <BoundsReporter onBoundsChange={onBoundsChange} />
       <BackgroundTap onTap={onBackgroundTap} />
+      <FlyTo target={flyTo} />
       <FollowAircraft flights={flights} followId={followId} />
       <AircraftLayer
         flights={flights}
@@ -72,6 +74,18 @@ function BoundsReporter({ onBoundsChange }) {
 // map, so selecting an aircraft never triggers this.
 function BackgroundTap({ onTap }) {
   useMapEvents({ click: () => onTap && onTap() });
+  return null;
+}
+
+// Jumps to a flight found by the worldwide search. No fly-over animation: on a
+// trip across the globe it would load map tiles nobody needs.
+function FlyTo({ target }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (target) map.setView([target.lat, target.lon], 8, { animate: false });
+  }, [target, map]);
+
   return null;
 }
 
