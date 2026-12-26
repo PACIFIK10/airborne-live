@@ -6,6 +6,9 @@ const TRAIL_LENGTH = 30;
 // costs one request instead of dozens.
 const SETTLE_MS = 600;
 const MAX_BACKOFF_MS = 60000;
+// The free networks turn away the odd request when busy. One miss is invisible
+// because planes keep moving by estimate, so only a run of them is reported.
+const FAILURES_BEFORE_NOTICE = 4;
 
 /**
  * Polls /api/flights for the visible map area and keeps a short position
@@ -77,8 +80,9 @@ export function useFlights(bounds) {
       return POLL_INTERVAL_MS;
     } catch (err) {
       if (err.name === 'AbortError') return null;
-      setStatus((s) => ({ ...s, loading: false, error: err.message }));
       failuresRef.current += 1;
+      const report = failuresRef.current >= FAILURES_BEFORE_NOTICE;
+      setStatus((s) => ({ ...s, loading: false, error: report ? err.message : null }));
       // The server knows when a source is free again. Without that hint, back
       // off: 12 s, 24 s, 48 s, then 60 s.
       const backoff = POLL_INTERVAL_MS * 2 ** (failuresRef.current - 1);

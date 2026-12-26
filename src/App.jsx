@@ -138,7 +138,11 @@ export default function App() {
           <div className="panel-title">
             <h1>Airborne</h1>
             <p className="count">
-              {status.error ? 'no data' : `${flights.length} in view`}
+              {status.error
+                ? 'waiting for data'
+                : status.updatedAt
+                  ? `${flights.length} in view`
+                  : 'connecting…'}
               {status.updatedAt && !status.error && (
                 <span className="stamp">
                   {' '}
@@ -191,16 +195,16 @@ export default function App() {
 
         {status.error && (
           <div className="notice" role="alert">
-            <strong>Flight data stopped arriving.</strong>
+            <strong>The free flight data feeds are busy.</strong>
+            <span>Retrying automatically. The map keeps the last positions it received.</span>
             <span>{status.error}</span>
-            <span>The map keeps the last positions it received.</span>
           </div>
         )}
 
         <div className="strips">
           {visible.length === 0 && !status.error && (
             <p className="empty">
-              {status.loading
+              {!status.updatedAt
                 ? 'Waiting for the first positions.'
                 : canLookup
                   ? 'Not in this part of the map. Tap Find to look everywhere.'
