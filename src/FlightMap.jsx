@@ -5,7 +5,7 @@ import AircraftLayer from './AircraftLayer';
 // A muted basemap keeps the aircraft as the only saturated thing on screen.
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION =
-  '&copy; OpenStreetMap contributors &middot; aircraft data <a href="https://adsb.lol">adsb.lol</a>, <a href="https://airplanes.live">airplanes.live</a>, <a href="https://adsb.fi">adsb.fi</a>';
+  '&copy; OpenStreetMap contributors &middot; aircraft data <a href="https://adsb.fi">adsb.fi</a>, <a href="https://adsb.lol">adsb.lol</a>';
 
 export default function FlightMap({
   centre,

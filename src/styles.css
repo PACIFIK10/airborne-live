@@ -89,7 +89,8 @@ body {
 }
 
 .search {
-  display: block;
+  display: flex;
+  gap: 8px;
   padding: 12px 20px;
 }
 
@@ -102,11 +103,6 @@ body {
   background: #f7f3e9;
   border: 1px solid var(--rule);
   border-radius: 2px;
-}
-
-.search {
-  display: flex;
-  gap: 8px;
 }
 
 .search-field {

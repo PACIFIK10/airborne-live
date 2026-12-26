@@ -1,37 +1,39 @@
 // Everything that knows about upstream ADS-B providers lives here. The leading
 // underscore stops Vercel exposing this file as its own endpoint.
 //
-// All three are free community networks for non-commercial use and return the
-// same record format, so they are interchangeable.
+// Both are free community networks for non-commercial use and return the same
+// record format, so they are interchangeable.
 
 const REQUEST_TIMEOUT_MS = 6000;
-const MIN_GAP_MS = 1100; // the backups allow one request per second
-const RATE_LIMIT_REST_MS = 30000;
+const MIN_GAP_MS = 1100; // adsb.fi allows one request per second
+const FIRST_REST_MS = 4000;
+const MAX_REST_MS = 2 * 60000;
 const REFUSED_REST_MS = 10 * 60000;
-const ERROR_REST_MS = 10000;
-const MAX_REST_MS = 10 * 60000;
 
+// adsb.fi limits requests per second but not per day, so it carries the
+// polling. adsb.lol has a daily quota (500 without a key), so it is kept for
+// the moments adsb.fi does not answer.
 const SOURCES = [
-  {
-    name: 'adsb.lol',
-    area: (lat, lon, dist) => `https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/${dist}`,
-    callsign: (c) => `https://api.adsb.lol/v2/callsign/${c}`,
-  },
-  {
-    name: 'airplanes.live',
-    area: (lat, lon, dist) => `https://api.airplanes.live/v2/point/${lat}/${lon}/${dist}`,
-    callsign: (c) => `https://api.airplanes.live/v2/callsign/${c}`,
-  },
   {
     name: 'adsb.fi',
     area: (lat, lon, dist) =>
       `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${dist}`,
     callsign: (c) => `https://opendata.adsb.fi/api/v2/callsign/${c}`,
   },
+  {
+    name: 'adsb.lol',
+    area: (lat, lon, dist) => `https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/${dist}`,
+    callsign: (c) => `https://api.adsb.lol/v2/callsign/${c}`,
+    // Optional: a free key raises the daily quota.
+    headers: () =>
+      process.env.ADSBLOL_API_KEY ? { 'x-api-key': process.env.ADSBLOL_API_KEY } : {},
+  },
 ];
 
 // Per-source state, shared by every request a warm instance handles.
-const state = new Map(SOURCES.map((s) => [s.name, { restUntil: 0, reason: '', nextAt: 0 }]));
+const state = new Map(
+  SOURCES.map((s) => [s.name, { restUntil: 0, reason: '', nextAt: 0, failures: 0 }])
+);
 
 /**
  * Asks each source in turn. `accept` decides whether an answer is good enough
@@ -57,12 +59,17 @@ export async function querySources(kind, args, accept = () => true) {
     if (slot > now) await new Promise((resolve) => setTimeout(resolve, slot - now));
 
     try {
-      const raw = await fetchJson(source[kind](...args));
+      const raw = await fetchJson(source[kind](...args), source.headers?.());
+      s.failures = 0;
       const answer = { source: source.name, records: raw?.ac || raw?.aircraft || [] };
       answers.push(answer);
       if (accept(answer)) return { answer, answers, failures };
     } catch (err) {
-      s.restUntil = Date.now() + (err.restMs ?? ERROR_REST_MS);
+      // Rest longer after each failure in a row, and at least as long as the
+      // source asked for. A spent daily quota can mean hours.
+      const backoff = Math.min(MAX_REST_MS, FIRST_REST_MS * 2 ** s.failures);
+      s.failures += 1;
+      s.restUntil = Date.now() + Math.max(backoff, err.restMs || 0);
       s.reason = err.message;
       failures.push(`${source.name}: ${err.message}`);
     }
@@ -74,10 +81,10 @@ export async function querySources(kind, args, accept = () => true) {
 /** Seconds until at least one source may be asked again. */
 export function retryAfterSec() {
   const soonest = Math.min(...[...state.values()].map((s) => s.restUntil));
-  return Math.max(5, Math.ceil((soonest - Date.now()) / 1000));
+  return Math.max(4, Math.ceil((soonest - Date.now()) / 1000));
 }
 
-async function fetchJson(url) {
+async function fetchJson(url, headers = {}) {
   // Without a timeout a stalled upstream connection hangs until the platform
   // kills the function, which produces a far less useful error.
   const controller = new AbortController();
@@ -89,14 +96,14 @@ async function fetchJson(url) {
       headers: {
         Accept: 'application/json',
         'User-Agent': 'airborne-live (+https://airborne-live.vercel.app)',
+        ...headers,
       },
     });
 
     if (!response.ok) {
       const err = new Error(`HTTP ${response.status}`);
       if (response.status === 429) {
-        const asked = Number(response.headers.get('retry-after')) * 1000;
-        err.restMs = Math.min(MAX_REST_MS, Math.max(RATE_LIMIT_REST_MS, asked || 0));
+        err.restMs = Number(response.headers.get('retry-after')) * 1000 || 0;
       } else if (response.status === 401 || response.status === 403) {
         err.restMs = REFUSED_REST_MS;
       }

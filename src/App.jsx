@@ -221,7 +221,7 @@ export default function App() {
         </div>
 
         <footer className="panel-foot">
-          Positions from {status.source || 'adsb.lol'}, refreshed every 12 seconds.
+          Positions from {status.source || 'adsb.fi'}, refreshed every 12 seconds.
           Movement between refreshes is estimated from heading and speed.
         </footer>
       </aside>

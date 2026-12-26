@@ -78,11 +78,11 @@ export function useFlights(bounds) {
     } catch (err) {
       if (err.name === 'AbortError') return null;
       setStatus((s) => ({ ...s, loading: false, error: err.message }));
-      // Back off while the source is struggling: 12 s, 24 s, 48 s, then 60 s,
-      // or longer if the server named a time.
-      const backoff = POLL_INTERVAL_MS * 2 ** failuresRef.current;
       failuresRef.current += 1;
-      return Math.min(MAX_BACKOFF_MS, Math.max(backoff, err.retryMs || 0));
+      // The server knows when a source is free again. Without that hint, back
+      // off: 12 s, 24 s, 48 s, then 60 s.
+      const backoff = POLL_INTERVAL_MS * 2 ** (failuresRef.current - 1);
+      return Math.min(MAX_BACKOFF_MS, err.retryMs || backoff);
     }
   }, []);
 
